@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D 繪圖計算機</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Math.js for expression evaluation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.0/math.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Noto Sans TC', sans-serif; background-color: #0f172a; }
+        #canvas-container { width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 0; }
+        #ui-panel {
+            z-index: 10;
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            transition: transform 0.3s ease-in-out;
+        }
+        #ui-panel.collapsed { transform: translateX(-100%); }
+        
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #1e293b; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
+        .slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 4px;
+            background: #475569;
+            border-radius: 2px;
+            outline: none;
+        }
+        .slider-thumb::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            background: #38bdf8;
+            border-radius: 50%;
+            cursor: pointer;
+            transition: background .15s ease-in-out;
+        }
+        .slider-thumb::-webkit-slider-thumb:hover { background: #0ea5e9; }
+        
+        .toggle-btn { position: absolute; left: 100%; top: 20px; z-index: 20; }
+        
+        #loading-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(15, 23, 42, 0.9);
+            display: flex; justify-content: center; align-items: center;
+            z-index: 50; pointer-events: none; opacity: 0; transition: opacity 0.3s;
+        }
+        #loading-overlay.active { pointer-events: all; opacity: 1; }
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.1);
+            width: 40px; height: 40px; border-radius: 50%;
+            border-left-color: #38bdf8;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+    <!-- Import Map for Three.js -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body class="text-slate-200">
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay">
+        <div class="flex flex-col items-center">
+            <div class="spinner mb-4"></div>
+            <p class="text-sky-400 font-bold">計算與渲染中...</p>
+        </div>
+    </div>
+
+    <!-- UI Panel -->
+    <div id="ui-panel" class="absolute left-0 top-0 h-full w-80 bg-slate-900/90 border-r border-slate-700 p-5 overflow-y-auto shadow-2xl flex flex-col gap-4">
+        
+        <!-- Toggle Button (Outside Panel) -->
+        <button id="toggle-panel" class="toggle-btn bg-slate-800 text-sky-400 p-2 rounded-r-lg border border-l-0 border-slate-600 hover:bg-slate-700 transition-colors shadow-lg">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+            </svg>
+        </button>
+
+        <!-- Header -->
+        <div class="border-b border-slate-700 pb-2">
+            <h1 class="text-2xl font-bold text-sky-400 bg-clip-text text-transparent bg-gradient-to-r from-sky-400 to-indigo-400" style="-webkit-background-clip: text;">3D 繪圖計算機</h1>
+            <p class="text-xs text-slate-400 mt-1">視覺化 z = f(x, y)</p>
+        </div>
+
+        <!-- Function Input -->
+        <div class="space-y-2">
+            <label class="block text-sm font-medium text-slate-300">函數表達式 (z = ...)</label>
+            <div class="relative">
+                <input type="text" id="func-input" value="sin(sqrt(x^2 + y^2)) * 5" 
+                    class="w-full bg-slate-800 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 font-mono text-sm shadow-inner"
+                    placeholder="例如: sin(x) * cos(y)">
+            </div>
+            <p id="error-msg" class="text-red-400 text-xs hidden">語法錯誤</p>
+        </div>
+
+        <!-- Presets -->
+        <div class="space-y-2">
+            <label class="block text-xs font-uppercase text-slate-500 font-bold tracking-wider">快速範例</label>
+            <div class="grid grid-cols-2 gap-2">
+                <button class="preset-btn bg-slate-800 hover:bg-slate-700 py-1 px-2 rounded text-xs border border-slate-700 transition-colors" data-func="sin(sqrt(x^2 + y^2)) * 5">墨西哥帽</button>
+                <button class="preset-btn bg-slate-800 hover:bg-slate-700 py-1 px-2 rounded text-xs border border-slate-700 transition-colors" data-func="sin(x) * cos(y)">蛋盒曲面</button>
+                <button class="preset-btn bg-slate-800 hover:bg-slate-700 py-1 px-2 rounded text-xs border border-slate-700 transition-colors" data-func="x^2 - y^2">馬鞍面</button>
+                <button class="preset-btn bg-slate-800 hover:bg-slate-700 py-1 px-2 rounded text-xs border border-slate-700 transition-colors" data-func="(x^2 + y^2) / 5">拋物面</button>
+            </div>
+        </div>
+
+        <hr class="border-slate-700 my-2">
+
+        <!-- Range Controls -->
+        <div class="space-y-4">
+            <div>
+                <div class="flex justify-between text-xs mb-1">
+                    <span class="text-slate-400">X 軸範圍</span>
+                    <span id="x-range-val" class="text-sky-400 font-mono">-10 到 10</span>
+                </div>
+                <div class="flex gap-2 items-center">
+                    <input type="number" id="x-min" value="-10" class="w-16 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-xs text-center">
+                    <span class="text-slate-500">~</span>
+                    <input type="number" id="x-max" value="10" class="w-16 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-xs text-center">
+                </div>
+            </div>
+            <div>
+                <div class="flex justify-between text-xs mb-1">
+                    <span class="text-slate-400">Y 軸範圍</span>
+                    <span id="y-range-val" class="text-sky-400 font-mono">-10 到 10</span>
+                </div>
+                <div class="flex gap-2 items-center">
+                    <input type="number" id="y-min" value="-10" class="w-16 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-xs text-center">
+                    <span class="text-slate-500">~</span>
+                    <input type="number" id="y-max" value="10" class="w-16 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-xs text-center">
+                </div>
+            </div>
+        </div>
+
+        <hr class="border-slate-700 my-2">
+
+        <!-- Display Options -->
+        <div class="space-y-3">
+             <label class="block text-xs font-uppercase text-slate-500 font-bold tracking-wider">顯示設定</label>
+            
+            <div class="flex items-center justify-between">
+                <span class="text-sm">解析度 (網格數)</span>
+                <select id="segments-select" class="bg-slate-800 border border-slate-600 text-xs rounded px-2 py-1">
+                    <option value="50">低 (50x50)</option>
+                    <option value="100" selected>中 (100x100)</option>
+                    <option value="200">高 (200x200)</option>
+                </select>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <input type="checkbox" id="wireframe-toggle" class="rounded bg-slate-800 border-slate-600 text-sky-500 focus:ring-sky-500 h-4 w-4">
+                <label for="wireframe-toggle" class="text-sm select-none cursor-pointer">線框模式 (Wireframe)</label>
+            </div>
+            
+             <div class="flex items-center gap-2">
+                <input type="checkbox" id="auto-rotate" class="rounded bg-slate-800 border-slate-600 text-sky-500 focus:ring-sky-500 h-4 w-4">
+                <label for="auto-rotate" class="text-sm select-none cursor-pointer">自動旋轉</label>
+            </div>
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="mt-auto pt-4 space-y-2">
+            <button id="plot-btn" class="w-full bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-bold py-2 px-4 rounded shadow-lg transform active:scale-95 transition-all">
+                繪製圖形
+            </button>
+            <button id="reset-cam-btn" class="w-full bg-slate-800 hover:bg-slate-700 text-slate-300 py-2 px-4 rounded border border-slate-600 text-sm transition-colors">
+                重置視角
+            </button>
+        </div>
+        
+        <div class="text-[10px] text-slate-500 text-center mt-2">
+            Tip: 使用滑鼠左鍵旋轉，滾輪縮放，右鍵平移
+        </div>
+    </div>
+
+    <!-- Canvas Container -->
+    <div id="canvas-container"></div>
+
+    <!-- Application Script -->
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // --- Configuration & State ---
+        const config = {
+            expression: '',
+            xMin: -10, xMax: 10,
+            yMin: -10, yMax: 10,
+            segments: 100,
+            wireframe: false,
+            autoRotate: false
+        };
+
+        // --- Scene Setup ---
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0f172a); // Slate 900
+        scene.fog = new THREE.FogExp2(0x0f172a, 0.015);
+
+        // Camera
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(20, 20, 20);
+
+        // Renderer
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // Performance opt
+        container.appendChild(renderer.domElement);
+
+        // Controls
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0x404040, 2); // Soft white light
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 2);
+        dirLight.position.set(10, 20, 10);
+        scene.add(dirLight);
+        
+        const pointLight = new THREE.PointLight(0x38bdf8, 2, 50);
+        pointLight.position.set(0, 10, 0);
+        scene.add(pointLight);
+
+        // Helpers
+        const axesHelper = new THREE.AxesHelper(50);
+        // Custom colors for axes
+        const colors = axesHelper.geometry.attributes.color;
+        // X: Red, Y: Green, Z: Blue (Standard Three.js is RGB -> XYZ)
+        // Adjusting colors to match UI theme slightly better if needed, but standard is fine for clarity
+        scene.add(axesHelper);
+
+        const gridHelper = new THREE.GridHelper(100, 100, 0x334155, 0x1e293b);
+        scene.add(gridHelper);
+
+        // --- Main Mesh Variables ---
+        let graphMesh = null;
+        let geometry = null;
+        let material = null;
+
+        // --- Core Math & Graphing Logic ---
+
+        function getZValue(expr, x, y) {
+            try {
+                const scope = { x: x, y: y, e: Math.E, pi: Math.PI };
+                return math.evaluate(expr, scope);
+            } catch (e) {
+                return NaN;
+            }
+        }
+
+        function createGraph() {
+            const loading = document.getElementById('loading-overlay');
+            const errorMsg = document.getElementById('error-msg');
+            
+            // Validate Inputs
+            const formula = document.getElementById('func-input').value;
+            const xMin = parseFloat(document.getElementById('x-min').value);
+            const xMax = parseFloat(document.getElementById('x-max').value);
+            const yMin = parseFloat(document.getElementById('y-min').value);
+            const yMax = parseFloat(document.getElementById('y-max').value);
+            const segs = parseInt(document.getElementById('segments-select').value);
+            const isWireframe = document.getElementById('wireframe-toggle').checked;
+
+            if (isNaN(xMin) || isNaN(xMax) || isNaN(yMin) || isNaN(yMax)) {
+                alert("請輸入有效的數字範圍");
+                return;
+            }
+
+            // Simple validation check
+            try {
+                math.evaluate(formula, {x:0, y:0});
+                errorMsg.classList.add('hidden');
+            } catch (e) {
+                errorMsg.textContent = "語法錯誤: " + e.message;
+                errorMsg.classList.remove('hidden');
+                return;
+            }
+
+            loading.classList.add('active');
+
+            // Use setTimeout to allow UI to update (show loading) before heavy calculation
+            setTimeout(() => {
+                // Cleanup old mesh
+                if (graphMesh) {
+                    scene.remove(graphMesh);
+                    geometry.dispose();
+                    material.dispose();
+                }
+
+                // Range calculations
+                const xRange = xMax - xMin;
+                const yRange = yMax - yMin;
+
+                // Create Geometry
+                // Using PlaneGeometry where width = xRange, height = yRange
+                // We create it at origin and will displace Z
+                geometry = new THREE.PlaneGeometry(xRange, yRange, segs, segs);
+
+                // Rotate plane to lie flat on XZ plane initially? 
+                // Three.js PlaneGeometry is on XY plane. We want Z to be "up".
+                // Actually, standard math graphs usually map:
+                // Three.js: x -> x, z -> y (depth), y -> z (height)
+                // Let's stick to standard Three.js Y-up.
+                // PlaneGeometry creates vertices in XY plane. We will rotate it -90 deg around X later so it lies on XZ, 
+                // BUT it's easier to just manipulate the positions directly to match Math conventions.
+                
+                // Let's iterate vertices
+                const count = geometry.attributes.position.count;
+                const positions = geometry.attributes.position;
+                
+                // Arrays for vertex colors
+                const colors = [];
+                const colorObj = new THREE.Color();
+
+                let minZ = Infinity;
+                let maxZ = -Infinity;
+                const zValues = [];
+
+                for (let i = 0; i < count; i++) {
+                    // PlaneGeometry creates a flat plane centered at (0,0,0)
+                    // u, v coordinates can be derived from position or UVs
+                    // Let's map mesh local coords to user X, Y coords
+                    
+                    // Current local positions (centered)
+                    const u = positions.getX(i); // This corresponds to Width (X)
+                    const v = positions.getY(i); // This corresponds to Height (Y in PlaneGeo)
+
+                    // Map local (u, v) to user (x, y)
+                    // u goes from -xRange/2 to xRange/2
+                    // we want x to go from xMin to xMax
+                    // x = u + centerOffset
+                    const userX = u + (xMin + xMax) / 2;
+                    const userY = v + (yMin + yMax) / 2; // In 3D space, this will be our Z coord usually, but let's calculate height first.
+
+                    let height = getZValue(formula, userX, userY);
+                    
+                    // Clamp values to prevent infinite spikes
+                    if (!isFinite(height)) height = 0;
+                    if (height > 50) height = 50;
+                    if (height < -50) height = -50;
+
+                    zValues.push(height);
+                    if (height < minZ) minZ = height;
+                    if (height > maxZ) maxZ = height;
+
+                    // We will set:
+                    // x -> userX
+                    // y -> height (Up)
+                    // z -> userY (Depth)
+                    // But wait, PlaneGeometry is laid out in arrays. 
+                    // positions.setX(i, userX) is redundant if size matches, but let's be explicit to align with grid
+                    
+                    // Actually, simpler approach:
+                    // Leave X and Y (from PlaneGeo) as X and Z (in World), set Z (PlaneGeo) as Y (World Height).
+                    // Rotate the mesh -Math.PI/2 on X axis.
+                    // Then PlaneGeo X -> World X.
+                    // PlaneGeo Y -> World Z.
+                    // PlaneGeo Z (displacement) -> World Y.
+                    
+                    positions.setZ(i, height); // Displace "Z" which becomes "Y" after rotation
+                }
+
+                positions.needsUpdate = true;
+                geometry.computeVertexNormals();
+
+                // Colorize based on height relative to min/max
+                for (let i = 0; i < count; i++) {
+                    const h = zValues[i];
+                    // Normalize h between 0 and 1
+                    let t = (h - minZ) / (maxZ - minZ);
+                    if (isNaN(t)) t = 0.5;
+
+                    // HSL: Blue (0.66) -> Green (0.33) -> Red (0.0)
+                    // Low Z = Blue, High Z = Red
+                    const hue = (1.0 - t) * 0.7; // 0.7 to start at blueish-purple, end at red
+                    colorObj.setHSL(hue, 1.0, 0.5);
+                    colors.push(colorObj.r, colorObj.g, colorObj.b);
+                }
+
+                geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+
+                // Material
+                material = new THREE.MeshPhongMaterial({ 
+                    side: THREE.DoubleSide,
+                    vertexColors: true,
+                    wireframe: isWireframe,
+                    shininess: 50,
+                    flatShading: false
+                });
+
+                graphMesh = new THREE.Mesh(geometry, material);
+                
+                // Align with math coordinates: Y is up.
+                // PlaneGeometry is XY. Rotate X by -90 deg.
+                graphMesh.rotation.x = -Math.PI / 2;
+                
+                // Re-center mesh based on input range offset
+                const xCenter = (xMin + xMax) / 2;
+                const yCenter = (yMin + yMax) / 2;
+                graphMesh.position.set(xCenter, 0, yCenter); // Since we rotated, Z axis is depth (Y input)
+
+                scene.add(graphMesh);
+
+                loading.classList.remove('active');
+            }, 50); // Small delay for UI render
+        }
+
+        // --- UI Event Listeners ---
+
+        document.getElementById('plot-btn').addEventListener('click', createGraph);
+        
+        // Enter key in input
+        document.getElementById('func-input').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') createGraph();
+        });
+
+        // Preset buttons
+        document.querySelectorAll('.preset-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                document.getElementById('func-input').value = e.target.dataset.func;
+                createGraph();
+            });
+        });
+
+        // Toggle Wireframe live if mesh exists
+        document.getElementById('wireframe-toggle').addEventListener('change', (e) => {
+            if (graphMesh && graphMesh.material) {
+                graphMesh.material.wireframe = e.target.checked;
+            }
+        });
+
+        // Reset Camera
+        document.getElementById('reset-cam-btn').addEventListener('click', () => {
+            controls.reset();
+            camera.position.set(20, 20, 20);
+        });
+
+        // Panel Toggle
+        const panel = document.getElementById('ui-panel');
+        const toggleBtn = document.getElementById('toggle-panel');
+        const toggleIcon = toggleBtn.querySelector('svg');
+        
+        toggleBtn.addEventListener('click', () => {
+            panel.classList.toggle('collapsed');
+            if (panel.classList.contains('collapsed')) {
+                toggleIcon.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />';
+            } else {
+                toggleIcon.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />';
+            }
+        });
+
+        // Auto Rotate
+        document.getElementById('auto-rotate').addEventListener('change', (e) => {
+            controls.autoRotate = e.target.checked;
+        });
+
+        // Handle Window Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // --- Animation Loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        // --- Init ---
+        // Initial Plot
+        createGraph();
+        animate();
+
+    </script>
+</body>
+</html>
